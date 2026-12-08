@@ -138,6 +138,7 @@ const I = {
   out: sv('<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>'),
   bus: sv('<rect x="4.5" y="3.5" width="15" height="14" rx="3"/><path d="M4.5 10.5h15M8 17.5V20M16 17.5V20M8 14h.01M16 14h.01"/>'),
   film: sv('<rect x="3.5" y="5" width="17" height="14" rx="2.5"/><path d="M3.5 9.5h17M8 5l2 4.5M13 5l2 4.5"/>'),
+  box: sv('<path d="M3.5 7.5 12 3l8.5 4.5v9L12 21l-8.5-4.5z"/><path d="M3.5 7.5 12 12l8.5-4.5M12 12v9"/>'),
   globe: sv('<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.5 2.6 3.5 5.4 3.5 8.5s-1 5.9-3.5 8.5c-2.5-2.6-3.5-5.4-3.5-8.5s1-5.9 3.5-8.5z"/>'),
 };
 const KIND_LABEL = { reminders: "Reminder", renewals: "Bills & renewals", problems: "Needs attention", reports: "Report", replies: "Chat reply" };
@@ -654,7 +655,7 @@ function viewToday() {
       <div class="s">${esc(r.what)} ${dayLabel(r.date)} · ${esc(r.source)}</div></div><span class="v">${esc(r.amount || "")}</span></div>`).join("");
   const finds = (T.watch_found || []).map(f => `<div class="card big found-card"><div class="k">Found by a watch</div>
       <div class="text"><b>${esc(f.title)}</b>: ${esc(f.summary || "")}</div>
-      <div class="acts2">${f.url ? `<a class="btn p" href="${esc(f.url)}" target="_blank" rel="noopener">Book</a>` : ""}<button class="btn s" data-act="watch-open" data-v="${f.id}">Open</button><button class="btn s" data-act="watch-seen" data-v="${f.id}">Seen</button></div></div>`).join("");
+      <div class="acts2">${f.url ? `<a class="btn p" href="${esc(f.url)}" target="_blank" rel="noopener">${f.kind === "parcel" ? "Track" : f.kind === "page" ? "Open" : "Book"}</a>` : ""}<button class="btn s" data-act="watch-open" data-v="${f.id}">Open</button><button class="btn s" data-act="watch-seen" data-v="${f.id}">Seen</button></div></div>`).join("");
   return `<section class="view"><div class="scroll">${head}${finds}<div class="cols"><div>
     <div class="card big"><div class="k">Summary</div><div class="text">${summary}.</div>
       <div class="kpis"><div class="tap" data-act="money-today" role="button"><b>${fmtMoney0(T.spent_today)}</b><span>spent today</span></div><div><b>${dueToday}</b><span>due today</span></div>
@@ -669,8 +670,10 @@ function viewToday() {
 }
 
 // ---------- watches ----------
-const W_KIND = { bus: ["bus", "Bus fare", "redBus"], movie: ["film", "Movie bookings", "BookMyShow"], page: ["globe", "Web page", "the page"] };
-const W_EVERY = { bus: [5, 10, 15, 30], movie: [5, 10, 15, 30], page: [15, 60, 360, 1440] };
+const W_KIND = { bus: ["bus", "Bus fare", "redBus"], movie: ["film", "Movie bookings", "BookMyShow"], page: ["globe", "Web page", "the page"], parcel: ["box", "Parcel", "Canada Post"] };
+const W_EVERY = { bus: [5, 10, 15, 30], movie: [5, 10, 15, 30], page: [15, 60, 360, 1440], parcel: [30, 60, 180, 360] };
+const W_DAYS = kind => kind === "bus" || kind === "movie"; // watched for one day; the others until they're done
+const PARCEL_STAGE = { waiting: "Not sent yet", moving: "On its way", delivered: "Delivered" };
 const everyLabel = m => m < 60 ? `${m} min` : m < 1440 ? `${m / 60} hour${m === 60 ? "" : "s"}` : "1 day";
 const shortDay = iso => new Date(`${iso.slice(0, 10)}T00:00`).toLocaleDateString(LOCALE, { weekday: "short", day: "numeric", month: "short" });
 const clock12 = hhmm => { const [h, m] = (hhmm || "00:00").split(":").map(Number); return new Date(2000, 0, 1, h, m).toLocaleTimeString(LOCALE, { hour: "numeric", minute: m ? "2-digit" : undefined }); };
@@ -683,6 +686,7 @@ function watchWhat(w) { // what the watch waits for
   const p = w.params;
   if (w.kind === "bus") return `${w.watch_on ? `${shortDay(w.watch_on)} · ` : ""}${clock12(p.leave_from)}–${clock12(p.leave_to)}${p.max_price ? ` · under ${fmtMoney0(p.max_price)}` : ""}`;
   if (w.kind === "movie") return `${w.watch_on ? `${shortDay(w.watch_on)} · ` : ""}${p.after && p.after !== "00:00" ? `after ${clock12(p.after)} · ` : ""}bookings open`;
+  if (w.kind === "parcel") return `${p.number} · dispatched and delivered${p.email ? " · also by email" : ""}`;
   return p.what === "price" ? `Price under ${((p.sample || "").match(/^[^\d]*/) || [""])[0].trim()}${Number(p.below).toLocaleString(LOCALE)}` : `When “${p.baseline || p.sample}” changes`;
 }
 function savedWhat(w) {
@@ -746,21 +750,24 @@ function viewWatch(id) {
   if (!w) return wsub("Watch", wskel);
   const p = w.params, r = w.result || {}, kind = W_KIND[w.kind];
   const head = `${esc(w.title)}${w.watch_on ? ` · ${shortDay(w.watch_on)}` : ""}${w.kind === "bus" ? `, ${clock12(p.leave_from)}–${clock12(p.leave_to)}` : ""}`;
-  const big = w.kind === "movie" ? (r.ok ? (r.open ? "Open" : "Not open yet") : "–") : w.kind === "page" ? esc(r.text || "–") : r.value != null ? fmtMoney0(r.value) : "–";
+  const big = w.kind === "movie" ? (r.ok ? (r.open ? "Open" : "Not open yet") : "–") : w.kind === "page" ? esc(r.text || "–")
+    : w.kind === "parcel" ? (r.ok ? PARCEL_STAGE[r.stage] : "–") : r.value != null ? fmtMoney0(r.value) : "–";
   const kpis = w.kind === "bus" ? [[w.lowest != null ? fmtMoney0(w.lowest) : "–", "lowest seen"], [r.count ?? "–", "buses match"], [everyLabel(w.every_minutes), "between checks"]]
     : w.kind === "movie" ? [[r.theatres_open ?? "–", "theatres open"], [r.count ?? "–", "shows for you"], [everyLabel(w.every_minutes), "between checks"]]
+    : w.kind === "parcel" ? [[(r.events || []).length || "–", "tracking events"], [p.email ? "Phone + email" : "Phone", "alerts"], [everyLabel(w.every_minutes), "between checks"]]
     : [[w.lowest != null ? w.lowest.toLocaleString(LOCALE) : "–", "lowest seen"], [everyLabel(w.every_minutes), "between checks"]];
   const items = w.kind === "bus" ? (r.items || []).slice(0, 5).map(b => `<div class="row"><div class="m"><div class="t">${esc(b.name)}</div><div class="s">${busTime(b.leaves)} · ${b.seats} seats · ${esc(b.type)}</div></div><span class="v">${fmtMoney0(b.fare)}</span></div>`).join("")
-    : w.kind === "movie" ? (r.items || []).map(v => `<div class="row"><div class="m"><div class="t wrap">${esc(v.name)}</div><div class="s">${v.times.map(esc).join(" · ")}</div></div></div>`).join("") : "";
-  const until = w.state === "saved" ? "Saved: start it again for another day" : w.until_at ? `${shortDay(w.until_at)}, ${busTime(w.until_at)}, then back to Saved` : "Until you pause it";
+    : w.kind === "movie" ? (r.items || []).map(v => `<div class="row"><div class="m"><div class="t wrap">${esc(v.name)}</div><div class="s">${v.times.map(esc).join(" · ")}</div></div></div>`).join("")
+    : w.kind === "parcel" ? (r.events || []).slice(0, 8).map(e => `<div class="row"><div class="m"><div class="s wrap">${esc(e)}</div></div></div>`).join("") : "";
+  const until = w.state === "saved" ? (w.kind === "parcel" ? "Stopped: delivered, or 90 days passed" : "Saved: start it again for another day") : w.until_at ? `${shortDay(w.until_at)}, ${busTime(w.until_at)}, then back to Saved` : "Until you pause it";
   const tell = w.kind === "bus" ? (p.max_price ? `Cheapest is under ${fmtMoney0(p.max_price)}` : "Any bus has seats") : w.kind === "movie" ? `Bookings open${(p.theatres || []).length ? ` at ${p.theatres.join(", ")}` : ""}` : watchWhat(w);
   const uses = (w.uses || []).map(u => `<div class="row"><div class="m"><div class="t">${u.watch_on ? shortDay(u.watch_on) : dayLabel(u.ended_at.slice(0, 10))}</div><div class="s">${u.found_at ? `Found at ${busTime(u.found_at)}` : "Nothing found"}</div></div>${u.best != null ? `<span class="v">${fmtMoney0(u.best)}</span>` : ""}</div>`).join("");
   return wsub(kind[1], `
     <div class="card big"><div class="k">${head}</div><div class="n">${big}</div><div class="d">${r.ok ? esc(r.summary) : r.error ? `<span style="color:var(--danger)">${esc(r.error)}</span>` : "First check in a moment…"}</div>
       ${spark(w.points)}<div class="kpis">${kpis.map(([b, s]) => `<div><b>${b}</b><span>${s}</span></div>`).join("")}</div></div>
-    ${r.url ? `<a class="btn p wide" style="margin-top:12px" href="${esc(r.url)}" target="_blank" rel="noopener">${w.kind === "page" ? "Open the page" : `Book on ${kind[2]}`}</a>` : ""}
-    ${w.state === "saved" ? `<button class="btn p wide" style="margin-top:10px" data-act="watch-start-open" data-v="${w.id}">Start again</button>` : ""}
-    ${items ? `<div class="sec">${w.kind === "bus" ? "Cheapest now" : "Shows for you"}</div><div class="card">${items}</div>` : ""}
+    ${r.url ? `<a class="btn p wide" style="margin-top:12px" href="${esc(r.url)}" target="_blank" rel="noopener">${w.kind === "page" ? "Open the page" : w.kind === "parcel" ? "Open on Canada Post" : `Book on ${kind[2]}`}</a>` : ""}
+    ${w.state === "saved" && w.kind !== "parcel" ? `<button class="btn p wide" style="margin-top:10px" data-act="watch-start-open" data-v="${w.id}">Start again</button>` : ""}
+    ${items ? `<div class="sec">${w.kind === "bus" ? "Cheapest now" : w.kind === "parcel" ? "Tracking" : "Shows for you"}</div><div class="card">${items}</div>` : ""}
     <div class="sec">This watch</div><div class="card">
       <div class="row fld"><div class="m"><div class="s">Tell me when</div><div class="t">${esc(tell)}</div></div></div>
       <div class="row fld"><div class="m"><div class="s">Check every</div><div class="seg in">${W_EVERY[w.kind].map(m => `<button class="${m === w.every_minutes ? "on" : ""}" data-act="watch-every" data-v="${m}">${everyLabel(m)}</button>`).join("")}</div></div></div>
@@ -769,7 +776,7 @@ function viewWatch(id) {
       <button class="row" data-act="watch-edit" data-v="${w.id}"><div class="m"><div class="t">Change the details</div></div><span class="chev">${I.chev}</span></button>
     </div>
     ${uses ? `<div class="sec">Used before</div><div class="card">${uses}</div>` : ""}
-    <div class="note">${w.checked_at ? `Last checked ${checkedAgo(w.checked_at)}` : "Not checked yet"}${w.state === "watching" && w.next_at ? ` · next at ${busTime(w.next_at)}` : ""}. You're told again only if it gets better.</div>
+    <div class="note">${w.checked_at ? `Last checked ${checkedAgo(w.checked_at)}` : "Not checked yet"}${w.state === "watching" && w.next_at ? ` · next at ${busTime(w.next_at)}` : ""}. ${w.kind === "parcel" ? "You're told when it's dispatched and when it's delivered." : "You're told again only if it gets better."}</div>
     <button class="danger" data-act="watch-delete">Delete watch</button>`);
 }
 
@@ -780,7 +787,7 @@ function viewWatchNew() {
       <button class="btn p" data-act="watch-fill" ${S.wbusy ? "disabled" : ""}>${S.wbusy === "fill" ? "Reading…" : "Fill in"}</button></div></div>
     <div class="hint">Say what to watch and Jarvis's AI fills in the details for you to check. Or pick a type:</div>
     <div class="sec">Pick a type</div><div class="card">
-      ${[["bus", "Bus fare", "redBus · tell me when it's under a price"], ["movie", "Movie bookings", "BookMyShow · tell me when they open"], ["page", "Any web page", "A price or some words on a page"]]
+      ${[["bus", "Bus fare", "redBus · tell me when it's under a price"], ["movie", "Movie bookings", "BookMyShow · tell me when they open"], ["page", "Any web page", "A price or some words on a page"], ["parcel", "Parcel", "Canada Post · tell me when it's dispatched and delivered"]]
         .map(([k, t, s]) => `<button class="row" data-act="watch-type" data-v="${k}"><span class="ic">${I[W_KIND[k][0]]}</span><div class="m"><div class="t">${t}</div><div class="s">${s}</div></div><span class="chev">${I.chev}</span></button>`).join("")}
     </div>
     <div class="note">Rides (BlaBlaCar) can't be watched: the site blocks automatic checks.</div>`, { act: "go", v: "watches", label: "Cancel" });
@@ -818,6 +825,9 @@ function viewWatchForm() {
     ${wfield("Movie (name or BookMyShow link)", "movie", p.movie, "text", "e.g. Jailer 2")}${wfield("City", "city", p.city, "text", "e.g. Bengaluru")}
     ${wfield("Theatres (optional, separated by commas)", "theatres", (p.theatres || []).join(", "), "text", "e.g. PVR Forum, Nexus")}
     ${wfield("Date", "day", f.day, "date")}${wfield("Shows after", "after", p.after || "00:00", "time")}</div>`;
+  else if (f.kind === "parcel") fields = `<div class="card">
+    ${wfield("Canada Post tracking number", "number", p.number, "text", "e.g. RR123456785CA")}${wfield("Name (optional)", "name", p.name, "text", "e.g. Books from Arun")}
+    <button class="row" data-act="watch-email" role="switch" aria-checked="${!!p.email}"><div class="m"><div class="t">Also email me</div><div class="s">To your own Gmail, besides the phone notification</div></div><span class="tog ${p.email ? "" : "off"}"></span></button></div>`;
   else {
     const opts = f.options || [];
     fields = `<div class="card">${wfield("Page link", "url", p.url, "url", "https://…")}</div>
@@ -828,7 +838,7 @@ function viewWatchForm() {
         : `<div class="note">Jarvis tells you when “${esc(p.sample)}” changes.</div>`) : ""}`;
   }
   const result = !t ? "" : !t.ok ? `<div class="card empty" id="wresult" style="margin-top:14px;color:var(--danger)">${esc(t.error)}</div>`
-    : `<div class="card big" id="wresult" style="margin-top:14px"><div class="k">Test check · just now</div><div class="n">${f.kind === "movie" ? (t.open ? "Open" : "Not open yet") : f.kind === "page" ? esc(t.text) : t.value != null ? fmtMoney0(t.value) : "–"}</div><div class="d">${esc(t.summary)}${f.kind === "bus" ? ` · ${t.count} bus${t.count === 1 ? "" : "es"} match` : ""}</div>
+    : `<div class="card big" id="wresult" style="margin-top:14px"><div class="k">Test check · just now</div><div class="n">${f.kind === "movie" ? (t.open ? "Open" : "Not open yet") : f.kind === "page" ? esc(t.text) : f.kind === "parcel" ? PARCEL_STAGE[t.stage] : t.value != null ? fmtMoney0(t.value) : "–"}</div><div class="d">${esc(t.summary)}${f.kind === "bus" ? ` · ${t.count} bus${t.count === 1 ? "" : "es"} match` : ""}</div>
       ${t.met ? `<div class="text">That's what you asked for: Jarvis will tell you when you save it.</div>` : `<div class="text">Not yet. Jarvis will keep checking and tell you when it is.</div>`}</div>
       ${f.kind === "bus" && t.items.length ? `<div class="card" style="margin-top:10px">${t.items.slice(0, 4).map(b => `<div class="row"><div class="m"><div class="t">${esc(b.name)}</div><div class="s">${busTime(b.leaves)} · ${b.seats} seats</div></div><span class="v">${fmtMoney0(b.fare)}</span></div>`).join("")}</div>` : ""}
       ${f.kind === "movie" && t.items.length ? `<div class="card" style="margin-top:10px">${t.items.slice(0, 4).map(v => `<div class="row"><div class="m"><div class="t wrap">${esc(v.name)}</div><div class="s">${v.times.map(esc).join(" · ")}</div></div></div>`).join("")}</div>` : ""}`;
@@ -836,7 +846,7 @@ function viewWatchForm() {
     ${f.filled ? `<div class="filled">${I.ok}Filled in from what you said. Check it, then test.</div>` : ""}
     ${fields}
     <div class="sec">Check every</div><div class="seg">${W_EVERY[f.kind].map(m => `<button class="${m === f.every ? "on" : ""}" data-act="watch-every-form" data-v="${m}">${everyLabel(m)}</button>`).join("")}</div>
-    <div class="note" style="margin-top:4px">${f.kind === "page" ? "Checks until you pause it." : "After the day it stops checking and stays in Saved, so you can start it again for another day."}</div>
+    <div class="note" style="margin-top:4px">${f.kind === "page" ? "Checks until you pause it." : f.kind === "parcel" ? "Checks until it's delivered, for up to 90 days." : "After the day it stops checking and stays in Saved, so you can start it again for another day."}</div>
     ${result}
     <div class="two"><button class="btn s" data-act="watch-test" ${S.wbusy ? "disabled" : ""}>${S.wbusy === "test" ? "Checking…" : "Test now"}</button><button class="btn p" data-act="watch-save" ${S.wbusy ? "disabled" : ""}>${f.id ? "Save changes" : "Save watch"}</button></div>
     ${S.wbusy === "test" ? `<div class="note">A check opens the site in a browser on your computer; it takes 10–30 seconds.</div>` : ""}`,
@@ -858,14 +868,14 @@ function viewWatchStart(id) {
   return wsub("Start watch", `
     <div class="card big"><div class="k">Saved watch</div><div class="text"><b>${esc(w.title)}</b><br>${esc(savedWhat(w))} · ${W_KIND[w.kind][2]}</div></div>
     ${w.kind === "movie" ? `<div class="sec">Which movie?</div><div class="card">${wfield("Movie (name or BookMyShow link)", "start_movie", st.movie ?? w.params.movie_name ?? w.params.movie, "text")}</div>` : ""}
-    ${w.kind !== "page" ? `<div class="sec">Which day?</div><div class="chips">${days.map(([d, n]) => `<button class="${st.day === d ? "on" : ""}" data-act="watch-day" data-v="${d}">${n}<small>${shortDay(d)}</small></button>`).join("")}
+    ${W_DAYS(w.kind) ? `<div class="sec">Which day?</div><div class="chips">${days.map(([d, n]) => `<button class="${st.day === d ? "on" : ""}" data-act="watch-day" data-v="${d}">${n}<small>${shortDay(d)}</small></button>`).join("")}
       <label class="pick"><span>Pick a date<small>Calendar</small></span><input type="date" data-wstart="day" min="${iso(new Date())}"></label></div>` : ""}
     <div class="sec">Check every</div><div class="seg">${W_EVERY[w.kind].map(m => `<button class="${m === (st.every || w.every_minutes) ? "on" : ""}" data-act="watch-start-every" data-v="${m}">${everyLabel(m)}</button>`).join("")}</div>
     <button class="btn p wide" style="margin-top:16px" data-act="watch-start" ${S.wbusy ? "disabled" : ""}>Start watching</button>
     <button class="btn s wide" style="margin-top:10px" data-act="watch-edit" data-v="${w.id}">Change the other details</button>
     <div class="note">Everything else stays as you saved it.</div>`);
 }
-const blankWatch = kind => ({ kind, params: kind === "bus" ? { leave_from: "00:00", leave_to: "23:59" } : kind === "movie" ? { after: "00:00", theatres: [] } : {}, day: kind === "page" ? null : todayISO(), every: { bus: 10, movie: 15, page: 60 }[kind] });
+const blankWatch = kind => ({ kind, params: kind === "bus" ? { leave_from: "00:00", leave_to: "23:59" } : kind === "movie" ? { after: "00:00", theatres: [] } : kind === "parcel" ? { email: false } : {}, day: W_DAYS(kind) ? todayISO() : null, every: { bus: 10, movie: 15, page: 60, parcel: 60 }[kind] });
 
 // ---------- money ----------
 function spark(points) {
@@ -1146,6 +1156,7 @@ document.addEventListener("click", async e => {
       break;
     }
     case "watch-every-form": S.wform.every = Number(v); render(false); break;
+    case "watch-email": S.wform.params.email = !S.wform.params.email; render(false); break;
     case "watch-route": {
       const r = S.wplaces.routes[Number(v)], f = S.wform.params;
       ["from", "to", "boarding", "dropping", "leave_from", "leave_to", "max_price", "from_id", "to_id", "from_name", "to_name"].forEach(k => delete f[k]);
@@ -1200,7 +1211,7 @@ document.addEventListener("click", async e => {
     case "watch-start-every": S.wstart.every = Number(v); render(false); break;
     case "watch-start": {
       const id = S.warg.slice(6), st = S.wstart, w = S.watch[id];
-      if (w.kind !== "page" && !st.day) { toast("Pick the day to watch"); break; }
+      if (W_DAYS(w.kind) && !st.day) { toast("Pick the day to watch"); break; }
       S.wbusy = "start"; render(false);
       try {
         const named = st.movie && st.movie !== (w.params.movie_name || w.params.movie);

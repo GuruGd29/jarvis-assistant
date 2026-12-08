@@ -7,6 +7,7 @@ A watch is something Jarvis checks for you on a schedule, telling you when it fi
 | 🚌 **Bus fare** | redBus | the cheapest bus from your boarding point to your dropping point, leaving in your time window, is under your price (or any bus has seats, if you give no price) |
 | 🎬 **Movie bookings** | BookMyShow | bookings open for the movie on your day, at your theatres (or any theatre), for shows after your time |
 | 🌐 **Any web page** | any site that allows it | a price on the page drops under your number, or some words on it change ("Out of stock" → "In stock") |
+| 📦 **Parcel** | Canada Post | the parcel is dispatched (Canada Post first shows it) and when it is delivered |
 
 Open the **Watches** tab and tap **+**. Type or say what you want, like *"Silk Board to Tambaram on Friday night,
 under ₹500"*, and tap **Fill in**: Jarvis's AI fills in the details for you to check. Or pick a type and fill them in
@@ -29,6 +30,10 @@ The AI is only used when you create a watch. Each check after that is a short, p
   BookMyShow shows the first open day instead, which is how Jarvis knows they are not open yet.
 - **A web page:** **Read page** opens it once and lists its prices and words like "In stock"; you pick one, and each
   check reads that same spot.
+- **A parcel:** opens Canada Post's public tracking page for the number, the page you would open yourself, and reads
+  its status and tracking events. Until Canada Post has the parcel (the sender hasn't handed it over yet), the page
+  says it found no item: that's "Not sent yet". The first time it shows the parcel, you're told it's on its way;
+  when an event says delivered, you're told again and the watch stops. It also stops after 90 days.
 
 redBus and BookMyShow refuse hidden (headless) browsers, so each check opens a normal Chrome window placed
 off-screen for 10 to 30 seconds and closes it. On a Mac, keyboard focus goes straight back to the app you were in.
@@ -55,3 +60,18 @@ A Mac needs nothing else, but it must be on and awake for checks to run. A Linux
 
 Each check uses about 300 to 500 MB of memory while it runs and roughly 1 to 3 MB of data. The checks' history is
 kept 30 days.
+
+## Parcels: alerts by email too
+
+Type or paste a Canada Post tracking number (2 letters, 9 digits and CA, like `RR123456785CA`, or 16 digits) in **New
+watch** and tap **Fill in**: no AI is needed. Jarvis checks the number's last digit, so a mistyped number is caught
+before saving. Checks run every 30 minutes to 6 hours (default: every hour).
+
+Switch on **Also email me** to get each parcel alert in your Gmail as well as on your phone. The email goes from your
+own Gmail to your own Gmail; Jarvis never emails anyone else, and the chat AI has no way to send mail. Sending needs
+the `gmail.send` permission, added in December 2026: sign in to Google once more with `jarvis-auth google`
+([google.md](google.md#4-sign-in)). Until then the phone alert still arrives, and Activity says the email couldn't be
+sent.
+
+Items going abroad keep the same number in the other country's postal service; Canada Post shows "delivered" only if
+that service reports it back.

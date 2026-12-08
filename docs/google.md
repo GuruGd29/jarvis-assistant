@@ -9,10 +9,13 @@ What Jarvis can do with it:
 | Google service | Access | Used for |
 |---|---|---|
 | Calendar | read, and add events | your schedule; an event is added only after you reply "yes" |
-| Gmail | **read-only** | inbox summaries, bank alert emails for money |
+| Gmail | read, and send **only to you** | inbox summaries, bank alert emails for money; watch alerts you ask to get by email |
 | Drive | **read-only** | copying the folder named "Jarvis" when you say "sync drive" |
 
-Jarvis cannot send, reply to or delete email, and cannot change or delete anything in Drive.
+Jarvis cannot reply to, forward or delete email, and cannot change or delete anything in Drive. The one email it can
+send goes from your Gmail to your own Gmail: a watch alert where you switched on **Also email me**
+([watches.md](watches.md)). The chat AI has no tool that sends mail. If you signed in before December 2026, sign in
+again (step 4) to allow that alert; everything else keeps working without it.
 
 ## 1. Create the project and turn on the APIs
 

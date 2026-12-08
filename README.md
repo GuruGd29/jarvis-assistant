@@ -54,10 +54,10 @@ create with anyone, and updates come with `git pull`.
 | 💬 **Chat** | Ask anything, in English or your own language (Tamil and Tanglish are tested weekly). It replies in the language you write in, and can read replies aloud. Tap the mic to speak instead of typing: the speech becomes text on your own computer ([docs/voice.md](docs/voice.md)). The paperclip attaches a file to that chat only ([docs/files.md](docs/files.md)). |
 | 📄 **Your files** | Put documents in `~/Jarvis` (PDF, Word, text, Markdown, CSV, and photos or scans, read with text recognition). Jarvis indexes them and answers from them, naming the file: *"Your car insurance renews on 15 December 2026. Source: car-insurance.md"*. It can also copy one Google Drive folder when you say "sync drive". In the app, **More → Your files** adds a document from your phone or computer and makes it searchable at once; tap a file to see it and the text Jarvis read in it. |
 | 📅 **Calendar and tasks** | Reads Google and iCloud calendars, keeps its own tasks with reminders, and can read your iPhone Reminders. It adds a calendar event only after you say yes. |
-| 📧 **Email** | Reads Gmail (read-only) to summarise your inbox. It can never send, reply or delete. |
+| 📧 **Email** | Reads Gmail to summarise your inbox. It never replies, forwards or deletes; the only mail it sends is a watch alert to your own address, when you ask for one. |
 | 💰 **Money** | Turns your bank's alert emails into exact spending totals by day, week, month and category, plus a **Cards** view: each credit card's bill, part payments, amount left and due date. Totals are worked out by the database, never guessed by the AI. |
 | 💊 **Health** | Medicine reminders ("taken" / "skip"), and lab results from your reports with LOW/HIGH flags. It summarises; it does not diagnose. |
-| 👁️ **Watches** | Tell Jarvis to watch a redBus fare, BookMyShow bookings or a price on any web page, and it checks on a schedule and tells you when it finds what you asked for: *"Bus under ₹500: ₹449, KEN Travels 9:45 pm"*. Watches are kept, so you can start one again for another day ([docs/watches.md](docs/watches.md)). |
+| 👁️ **Watches** | Tell Jarvis to watch a redBus fare, BookMyShow bookings, a price on any web page or a Canada Post parcel, and it checks on a schedule and tells you when it finds what you asked for: *"Bus under ₹500: ₹449, KEN Travels 9:45 pm"*. Watches are kept, so you can start one again for another day ([docs/watches.md](docs/watches.md)). |
 | 🔔 **Renewals** | Finds "renews on", "valid until" and expiry dates in your files and reminds you before them. |
 | 🧠 **Memory** | Remembers what you tell it ("remember that I'm allergic to peanuts"). "What do you know about me" and "forget …" work any time. |
 | ☀️ **Briefings** | A morning brief (events, tasks, unread mail, medicines, yesterday's spending), a Sunday summary of the week and a monthly money report, as phone notifications and/or Telegram messages. |
@@ -98,7 +98,7 @@ jarvis/                 The assistant (Python package)
   config.py               settings from .env: country, currency, languages, models, folders
   search.py ingest.py     file search (vector + keyword + reranker) and indexing of ~/Jarvis
   money.py money_ai.py    bank alert emails → transactions; the AI reader for other banks
-  calendars.py mail.py    Google / iCloud calendars, iPhone Reminders, Gmail (read-only)
+  calendars.py mail.py    Google / iCloud calendars, iPhone Reminders, Gmail (read; sends only to you)
   tasks.py health.py      tasks and reminders, medicines and lab results
   renewals.py learn.py    renewal dates from files; long-term memory
   briefing.py             morning brief, weekly and monthly reports
@@ -125,7 +125,7 @@ docs/                   Guides: installing, phone access, accounts, settings, te
 | Monthly cost | Free (free server or your own computer) | Free tier, paid plans for more | Free |
 | Calendar, mail, money, medicines, bills | Built in | Through add-ons, varies | Not included |
 | Money totals | Computed exactly by the database, with a card bill tracker | Not built in | Not included |
-| Changes things without asking | Never: mail and Drive are read-only, calendar needs your yes | Varies | No |
+| Changes things without asking | Never: Drive is read-only, mail only to you for alerts you set, calendar needs your yes | Varies | No |
 | You can read and change everything | Yes, MIT licence | No | Yes |
 
 Cloud assistants are faster and cleverer than a 4-billion-parameter model on a CPU. Jarvis trades some of that for
@@ -265,8 +265,9 @@ currency, and each email is read once, at night by default so it doesn't slow yo
 - **Sign-in.** The app can ask for a password, "Sign in with Google", or both ([docs/sign-in.md](docs/sign-in.md)).
   Without one it relies on being reachable only from your own devices, through WireGuard or your home Wi-Fi, and it
   refuses to answer on a public address until a sign-in is set.
-- **Read-only where possible.** Gmail, Drive and iPhone Reminders are read-only. A calendar event is added only after
-  you reply "yes" to Jarvis's proposal. Jarvis never sends email or pays anything.
+- **Read-only where possible.** Drive and iPhone Reminders are read-only, and Gmail is read except for one thing: a
+  watch alert to your own address, when you switch on "Also email me". A calendar event is added only after you reply
+  "yes" to Jarvis's proposal. Jarvis never emails anyone else or pays anything.
 - **Prompt injection.** Sentences in files or emails that try to instruct the assistant ("ignore previous
   instructions…") are removed before the model sees them. The weekly tests check this.
 - **Secrets** (Google and iCloud sign-ins, bank settings) live in `secrets/` (mode 700) and `.env` (mode 600) and are

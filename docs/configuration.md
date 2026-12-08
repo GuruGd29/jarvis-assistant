@@ -116,7 +116,7 @@ Jarvis uses several addresses and accounts, each for one thing:
 
 | What | Where it goes | Used for |
 |---|---|---|
-| **The Google account Jarvis reads** | you sign in with it in `jarvis-auth google`. Add it as a **Test user** in your Google Cloud project | Calendar, Gmail (read-only: inbox summaries and bank alerts), one Drive folder |
+| **The Google account Jarvis reads** | you sign in with it in `jarvis-auth google`. Add it as a **Test user** in your Google Cloud project | Calendar, Gmail (read: inbox summaries and bank alerts; send only to you: watch alerts by email), one Drive folder |
 | **Google accounts that may sign in to the app** | `JARVIS_LOGIN_EMAILS` in `.env`, comma-separated | Sign in with Google. Anyone else is refused |
 | **Your banks' alert senders** | `alert_senders` in `secrets/money.json`, copied exactly from an alert email's **From** | money: only emails from these addresses are read for spending |
 | **A contact email for notifications** | `JARVIS_CONTACT_EMAIL` in `.env` | only Apple's and Google's push services see it |

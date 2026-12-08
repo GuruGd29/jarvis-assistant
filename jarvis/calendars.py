@@ -17,7 +17,8 @@ TZ = ZoneInfo(config.TIMEZONE)
 GOOGLE_SCOPES = [
     "https://www.googleapis.com/auth/calendar.readonly",
     "https://www.googleapis.com/auth/calendar.events",  # create events (only after the user approves)
-    "https://www.googleapis.com/auth/gmail.readonly",   # read and sort mail; Jarvis cannot send, draft or delete
+    "https://www.googleapis.com/auth/gmail.readonly",   # read and sort mail; Jarvis cannot draft or delete
+    "https://www.googleapis.com/auth/gmail.send",       # only to the user's own address: watch alerts (mail.send_to_self)
     "https://www.googleapis.com/auth/drive.readonly",   # copy the Drive folder "Jarvis"; cannot change Drive
 ]
 GOOGLE_CLIENT = config.SECRETS_DIR / "google-client.json"

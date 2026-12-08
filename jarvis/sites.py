@@ -421,3 +421,57 @@ async def page_value(p: dict) -> dict:
         raise PageChanged("The page changed and the part this watch reads is gone. Open the watch to pick it again.")
     text = re.sub(r"\s+", " ", text).strip()[:120]
     return {"text": text, "value": price_of(text) if p.get("what") == "price" else None, "url": p["url"]}
+
+
+# --- parcels (Canada Post) ------------------------------------------------------------------------------------------
+
+CANADA_POST = "https://www.canadapost-postescanada.ca/track-reperage/en"
+_PARCEL_JS = """pin => {
+  const clean = t => (t || '').replace(/\\s+/g, ' ').trim();
+  const rows = [...document.querySelectorAll('tr')].map(r => clean(r.innerText)).filter(Boolean);
+  const main = document.querySelector('main') || document.body;
+  return {row: rows.find(r => r.includes(pin)) || null, rows: rows.slice(0, 60), text: clean(main.innerText).slice(0, 4000)};
+}"""
+_NOT_FOUND = re.compile(r"didn.t find an item|no (?:item|record) (?:was )?found|not (?:yet )?in our system", re.I)
+# "Delivered", "Item delivered to the recipient"; not "could not be delivered", "not delivered" or "undelivered".
+_DELIVERED = re.compile(r"(?<!not )(?<!be )(?<!been )\bdelivered\b", re.I)
+_EVENT_DATE = re.compile(r"\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.? \d{1,2}\b|\b\d{4}-\d{2}-\d{2}\b"
+                         r"|\b\d{1,2}/\d{1,2}/\d{2,4}\b", re.I)
+
+
+def parcel_status(pin: str, row: str | None, rows: list[str], text: str) -> dict:
+    """What Canada Post's page says about the parcel: stage 'waiting' (not in their system yet: not handed over),
+    'moving' or 'delivered', the latest status in a few words, and the tracking events the page lists."""
+    events = [r for r in rows if pin not in r and _EVENT_DATE.search(r)][:10]
+    if row:
+        status = re.sub(r"\s*(Find out why\.?|You can also edit this number\.?)", "", row.replace(pin, "")).strip()
+    elif events:
+        status = events[0]
+    else:
+        after = text.split(pin, 1)[1] if pin in text else ""
+        status = after.strip()[:160]
+    if _NOT_FOUND.search(row or "") or (not row and not events and _NOT_FOUND.search(text)):
+        return {"stage": "waiting", "status": "Not with Canada Post yet", "events": []}
+    if not status:
+        raise PageChanged("Canada Post's page didn't show this parcel. Open it to check the tracking number.")
+    delivered = any(_DELIVERED.search(t) for t in [status, *events])
+    return {"stage": "delivered" if delivered else "moving", "status": status[:160], "events": events}
+
+
+async def canada_post(pin: str) -> dict:
+    """The parcel on Canada Post's public tracking page, the page a person opens to track it."""
+    url = f"{CANADA_POST}#/details/{pin}"
+    async with browser_page() as page:
+        await _open(page, url)
+        seen = {}
+        for _ in range(20):  # the page fills in its results a few seconds after it loads
+            await page.wait_for_timeout(1000)
+            seen = await page.evaluate(_PARCEL_JS, pin)
+            if seen["row"] or pin in seen["text"]:
+                await page.wait_for_timeout(1500)  # let the rest of the results arrive
+                seen = await page.evaluate(_PARCEL_JS, pin)
+                break
+        await _refuse_block_page(page)
+    if not (seen.get("row") or pin in seen.get("text", "")):
+        raise PageChanged("Canada Post's tracking page didn't show any results. It tries again at the next check.")
+    return {**parcel_status(pin, seen["row"], seen["rows"], seen["text"]), "value": None, "url": url}

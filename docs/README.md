@@ -32,7 +32,7 @@ New here? Start with the [main README](../README.md), then pick your path below.
 | [telegram.md](telegram.md) | chatting and getting briefings on Telegram |
 | [siri.md](siri.md) | "Hey Siri, Ask Jarvis", and asking from other apps |
 | [voice.md](voice.md) | speaking instead of typing |
-| [watches.md](watches.md) | watching bus fares, movie bookings and prices |
+| [watches.md](watches.md) | watching bus fares, movie bookings, prices and Canada Post parcels |
 
 ## Run it
 

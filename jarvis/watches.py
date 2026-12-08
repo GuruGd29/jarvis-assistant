@@ -1,5 +1,5 @@
-"""Watches (docs/watches.md): Jarvis checks a redBus fare, BookMyShow bookings or something on a web page on a
-schedule, and tells the user when it finds what they asked for.
+"""Watches (docs/watches.md): Jarvis checks a redBus fare, BookMyShow bookings, something on a web page or a Canada
+Post parcel on a schedule, and tells the user when it finds what they asked for.
 
 The local AI only helps when a watch is created, turning a sentence into its details; every check after that is the
 plain site reader in sites.py. One check runs at a time, spaced out. A watch whose day has passed goes back to Saved,
@@ -23,9 +23,13 @@ from . import config, sites
 
 log = logging.getLogger("jarvis.watches")
 TZ = ZoneInfo(config.TIMEZONE)
-KINDS = ("bus", "movie", "page")
-EVERY = {"bus": (5, 10, 15, 30), "movie": (5, 10, 15, 30), "page": (15, 60, 360, 1440)}  # minutes the app offers
-DEFAULT_EVERY = {"bus": 10, "movie": 15, "page": 60}
+KINDS = ("bus", "movie", "page", "parcel")
+DAY_KINDS = ("bus", "movie")  # watched for one day; the others until they are done
+EVERY = {"bus": (5, 10, 15, 30), "movie": (5, 10, 15, 30), "page": (15, 60, 360, 1440),
+         "parcel": (30, 60, 180, 360)}  # minutes the app offers
+DEFAULT_EVERY = {"bus": 10, "movie": 15, "page": 60, "parcel": 60}
+PARCEL_DAYS = 90            # a parcel watch stops after this many days, delivered or not
+PARCEL_STAGES = ("waiting", "moving", "delivered")  # the user is told when it moves (dispatched) and when delivered
 GAP_SECONDS = 20            # between two checks, so the sites see a person's pace
 CHECK_TIMEOUT = 150         # a check taking longer is given up
 ALERT_AFTER_FAILURES = 3    # checks in a row that couldn't read the site before the user is told
@@ -149,8 +153,30 @@ Today is {today}.
 Request: {text}"""
 
 
+_S10 = re.compile(r"\b([A-Z]{2}) ?((?:\d ?){8}\d) ?(CA)\b", re.I)  # a Canada Post tracking number like RR123456785CA
+_PIN16 = re.compile(r"(?<!\d)(\d{16})(?!\d)")                       # or a 16-digit one for parcels within Canada
+
+
+def _s10_ok(digits: str, check: str) -> bool:
+    """The UPU check digit, so a mistyped number is caught before it is watched for 90 days."""
+    rest = 11 - sum(int(d) * w for d, w in zip(digits, (8, 6, 4, 2, 3, 5, 9, 7))) % 11
+    return str({10: 0, 11: 5}.get(rest, rest)) == check
+
+
+def parcel_number(text: str) -> str | None:
+    """The Canada Post tracking number in the text, written the way Canada Post does, or None."""
+    if m := _S10.search(text or ""):
+        return f"{m[1]}{m[2].replace(' ', '')}{m[3]}".upper()
+    if m := _PIN16.search(re.sub(r"(?<=\d)[ -](?=\d)", "", text or "")):
+        return m[1]
+    return None
+
+
 async def fill(text: str) -> dict:
-    """The watch's details from a sentence, by the local AI; the user checks them before saving."""
+    """The watch's details from a sentence, by the local AI; the user checks them before saving. A tracking
+    number needs no AI."""
+    if parcel_number(text) and not re.search(r"https?://", text):
+        return form_from({"kind": "parcel"}, text, _now().date())
     async with httpx.AsyncClient(timeout=180) as client:
         response = await client.post(f"{config.OLLAMA_URL}/api/generate", json={
             "model": config.CHAT_MODEL, "stream": False, "think": False, "format": FILL_SCHEMA, "keep_alive": "2h",
@@ -184,6 +210,9 @@ def form_from(a: dict, text: str, today: date) -> dict:
                 if not params[key] and not sites.same_place(place, params[city] or place):
                     params[key] = place
                 params[city] = params[city] or place
+    elif kind == "parcel":
+        params = {"number": parcel_number(text) or "", "name": "", "email": bool(re.search(r"\be-?mail", text, re.I))}
+        day = None
     elif kind == "movie":
         params = {"movie": (a.get("movie") or "").strip(), "city": (a.get("city") or last_city()).strip(),
                   "theatres": [t.strip() for t in a.get("theatres") or [] if t.strip()],
@@ -205,10 +234,10 @@ def clean(kind: str, params: dict, day: str | None, new_day: bool = True) -> tup
     """Checked details, or ValueError with what to fix. `new_day` False: the day was not changed (a saved watch's
     details can be edited after its day has passed)."""
     if kind not in KINDS:
-        raise ValueError("Pick bus, movie or web page.")
+        raise ValueError("Pick bus, movie, web page or parcel.")
     p = {k: v for k, v in (params or {}).items() if v not in (None, "", [])}
     when = date.fromisoformat(day) if day else None
-    if kind != "page":
+    if kind in DAY_KINDS:
         if not when:
             raise ValueError("Pick the day to watch.")
         if new_day and when < _now().date():
@@ -227,6 +256,17 @@ def clean(kind: str, params: dict, day: str | None, new_day: bool = True) -> tup
             raise ValueError("Fill in the movie and the city.")
         p["after"] = _clock_or(p.get("after"), "00:00")
         p["theatres"] = [t for t in p.get("theatres") or [] if t.strip()]
+    elif kind == "parcel":
+        typed = str(p.get("number") or "").strip().upper()
+        number = parcel_number(typed)
+        if not number or len(re.sub(r"[\s-]", "", typed)) != len(number):
+            raise ValueError("Type the Canada Post tracking number: 2 letters, 9 digits and CA (like RR123456785CA), "
+                             "or 16 digits.")
+        s10 = _S10.fullmatch(number)
+        if s10 and not _s10_ok(s10[2][:8], s10[2][8]):
+            raise ValueError(f"{number} isn't a valid tracking number: a letter or digit is mistyped.")
+        p = {"number": number, "name": str(p.get("name") or "").strip()[:60], "email": bool(p.get("email"))}
+        when = None
     else:
         if urlparse(p.get("url", "")).scheme not in ("http", "https"):
             raise ValueError("Paste the page's link (starting with https://).")
@@ -252,11 +292,16 @@ def title_for(kind: str, p: dict) -> str:
         return f"{p.get('boarding') or p.get('from')} → {p.get('dropping') or p.get('to')}"
     if kind == "movie":
         return f"{p.get('movie_name') or p.get('movie')} · {', '.join(p.get('theatres') or []) or p.get('city', '').title()}"
+    if kind == "parcel":
+        return p.get("name") or f"Parcel {p.get('number')}"
     return (p.get("name") or urlparse(p.get("url", "")).hostname or "Web page")[:60]
 
 
 def until_for(kind: str, p: dict, day: date | None) -> datetime | None:
-    """When watching stops: the end of the bus window, the end of the movie day; never for a web page."""
+    """When watching stops: the end of the bus window, the end of the movie day, 90 days for a parcel (sooner when
+    it is delivered); never for a web page."""
+    if kind == "parcel":
+        return _now() + timedelta(days=PARCEL_DAYS)
     if kind == "bus":
         return sites.window(day, p.get("leave_from"), p.get("leave_to"))[1].replace(tzinfo=TZ)
     if kind == "movie":
@@ -279,6 +324,8 @@ async def _read(kind: str, p: dict, day: date | None) -> dict:
         q = {**p, **resolved}
         return {**await sites.bookmyshow({**q, "city": q.get("city_slug") or sites._slug(q["city"])}, day),
                 "resolved": resolved}
+    if kind == "parcel":
+        return await sites.canada_post(p["number"])
     return await sites.page_value(p)
 
 
@@ -318,6 +365,8 @@ def evaluate(kind: str, p: dict, r: dict) -> dict:
             return {"met": False, "summary": "Open, but no shows yet at your theatres and time"}
         first = r["items"][0]
         return {"met": True, "summary": f"Open · {first['name']}: {', '.join(first['times'][:3])}"}
+    if kind == "parcel":
+        return {"met": r["stage"] != "waiting", "summary": r["status"]}
     if p.get("what") == "price":  # in the page's own currency, as the page writes it
         value, below, text = r.get("value"), p.get("below"), r.get("text") or ""
         if value is None:
@@ -341,6 +390,9 @@ def message(w: dict, r: dict) -> tuple[str, str]:
     if kind == "movie":
         shows = "; ".join(f"{v['name']}: {', '.join(v['times'][:4])}" for v in r["items"][:3])
         return f"{p.get('movie_name') or p['movie']} bookings are open", f"{_day(w['watch_on'])} · {shows}. Open Jarvis to book."
+    if kind == "parcel":
+        title = f"{w['title']} was delivered" if r["stage"] == "delivered" else f"{w['title']} is on its way"
+        return title, f"Canada Post: {r['status']}"
     if p.get("what") == "price":
         return f"Price dropped: {r['text']}", f"{w['title']} is now {r['text']} (you asked for under {p['below']:,})."
     return f"{w['title']} changed", f"It now says “{r.get('text')}”."
@@ -564,10 +616,14 @@ def record(w: dict, r: dict) -> tuple[str, str] | None:
         stored = {k: v for k, v in r.items() if k != "resolved"}
         conn.execute("UPDATE watches SET result = %s, checked_at = now(), failures = 0, next_at = %s WHERE id = %s",
                      (Jsonb(stored), next_at, w["id"]))
+        if w["kind"] == "parcel" and r.get("stage") == "delivered":  # nothing more to watch
+            conn.execute("UPDATE watches SET state = 'saved', next_at = NULL WHERE id = %s", (w["id"],))
+            conn.execute("UPDATE watch_uses SET ended_at = now() WHERE watch_id = %s AND ended_at IS NULL", (w["id"],))
         if not news:
             return None
+        found = {"value": r.get("value"), "text": r["summary"]} | ({"stage": r["stage"]} if r.get("stage") else {})
         conn.execute("UPDATE watches SET found_at = now(), found = %s, seen = false WHERE id = %s",
-                     (Jsonb({"value": r.get("value"), "text": r["summary"]}), w["id"]))
+                     (Jsonb(found), w["id"]))
         if w["kind"] == "page" and w["params"].get("what") != "price":
             conn.execute("UPDATE watches SET params = params || %s WHERE id = %s",
                          (Jsonb({"baseline": r.get("text")}), w["id"]))  # the next change is news again
@@ -580,6 +636,9 @@ def _is_news(w: dict, r: dict, use: dict | None) -> bool:
     """Tell the user once per find: again only when a price drops further (or a page changes again)."""
     if not r["met"]:
         return False
+    if w["kind"] == "parcel":  # once when it is dispatched, once when it is delivered
+        before = (w.get("found") or {}).get("stage") or "waiting"
+        return PARCEL_STAGES.index(r["stage"]) > PARCEL_STAGES.index(before)
     if w["kind"] == "page" and w["params"].get("what") != "price":
         return True
     found_now = w.get("found_at") and (not use or datetime.fromisoformat(w["found_at"]) >= use["started_at"])
@@ -604,9 +663,26 @@ async def runner() -> None:
                 news = await asyncio.to_thread(record, w, result)
                 if news:
                     await asyncio.to_thread(notify.notify, "watches", news[0], news[1], {"url": f"/#watches/{w['id']}"})
+                    if w["params"].get("email"):
+                        await asyncio.to_thread(email_news, w, news, result.get("url"))
         except Exception:
             log.exception("watch runner")
         await asyncio.sleep(GAP_SECONDS)
+
+
+def email_news(w: dict, news: tuple[str, str], url: str | None) -> None:
+    """The same news by email to the user's own Gmail, for a watch with "Also email me" on. A failure is told in
+    the app (Activity), so the user knows to sign in to Google again."""
+    from . import mail
+    from .web import notify
+
+    try:
+        mail.send_to_self(news[0], f"{news[1]}\n\n{f'Track it: {url}' if url else ''}\n\nSent by your Jarvis "
+                                   f"watch “{w['title']}”.")
+    except Exception as error:
+        log.warning("watch email failed: %r", error)
+        notify.notify("problems", "Couldn't email a watch alert", f"{w['title']}: {str(error)[:200]}",
+                      {"url": f"/#watches/{w['id']}"})
 
 
 async def options(url: str) -> dict:
